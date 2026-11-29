@@ -176,6 +176,13 @@
       "when": 1795625626342,
       "tag": "0024_productive_wiccan",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795956992404,
+      "tag": "0025_solid_hulk",
+      "breakpoints": true
     }
   ]
 }

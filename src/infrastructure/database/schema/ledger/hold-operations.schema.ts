@@ -1,4 +1,3 @@
-
 import { sql } from 'drizzle-orm';
 
 import {
@@ -13,18 +12,25 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
-
-import { users } from '../users.schema.js';
 
 import { financialHolds } from './financial-holds.schema.js';
 import { journalTransactions } from './journal-transactions.schema.js';
 
 export const holdOperationType = pgEnum('hold_operation_type', [
+  'PLACE',
   'CAPTURE',
   'RELEASE',
+  'EXPIRE',
+]);
+
+export const holdActorType = pgEnum('hold_actor_type', [
+  'USER',
+  'ADMIN',
+  'SYSTEM',
 ]);
 
 export const holdOperations = pgTable(
@@ -46,10 +52,17 @@ export const holdOperations = pgTable(
 
     journalTransactionId: uuid('journal_transaction_id'),
 
-    performedBy: uuid('performed_by').references(() => users.id, {
-      onDelete: 'restrict',
-      onUpdate: 'restrict',
-    }),
+    actorType: holdActorType('actor_type').notNull(),
+
+    // USER and ADMIN actors require an identity.
+    // SYSTEM actors do not use a user ID.
+    actorId: uuid('actor_id'),
+
+    idempotencyScopeId: uuid('idempotency_scope_id').notNull(),
+
+    idempotencyKey: varchar('idempotency_key', { length: 255 }).notNull(),
+
+    requestHash: varchar('request_hash', { length: 64 }).notNull(),
 
     reason: text('reason').notNull(),
 
@@ -68,15 +81,12 @@ export const holdOperations = pgTable(
       .onDelete('restrict')
       .onUpdate('restrict'),
 
-    // A capture journal must use the hold's currency.
-    // For RELEASE, journalTransactionId is NULL and this FK is skipped.
+    // Capture operations must reference a journal in the hold's currency.
+    // PLACE, RELEASE and EXPIRE must not reference a journal.
     foreignKey({
       name: 'hold_operations_journal_currency_fk',
       columns: [table.journalTransactionId, table.currency],
-      foreignColumns: [
-        journalTransactions.id,
-        journalTransactions.currency,
-      ],
+      foreignColumns: [journalTransactions.id, journalTransactions.currency],
     })
       .onDelete('restrict')
       .onUpdate('restrict'),
@@ -87,6 +97,16 @@ export const holdOperations = pgTable(
       table.holdId,
       table.sequenceNumber,
     ),
+
+    // An idempotency key is unique within its scope and operation type.
+    unique('hold_operations_idempotency_unique').on(
+      table.idempotencyScopeId,
+      table.operationType,
+      table.idempotencyKey,
+    ),
+    uniqueIndex('hold_operations_capture_journal_unique')
+      .on(table.journalTransactionId)
+      .where(sql`${table.journalTransactionId} IS NOT NULL`),
 
     check(
       'hold_operations_amount_check',
@@ -107,10 +127,35 @@ export const holdOperations = pgTable(
         )
         OR
         (
-          ${table.operationType} = 'RELEASE'
+          ${table.operationType} IN ('PLACE', 'RELEASE', 'EXPIRE')
           AND ${table.journalTransactionId} IS NULL
         )
       `,
+    ),
+
+    check(
+      'hold_operations_actor_identity_check',
+      sql`
+        (
+          ${table.actorType} = 'SYSTEM'
+          AND ${table.actorId} IS NULL
+        )
+        OR
+        (
+          ${table.actorType} IN ('USER', 'ADMIN')
+          AND ${table.actorId} IS NOT NULL
+        )
+      `,
+    ),
+
+    check(
+      'hold_operations_idempotency_key_not_empty_check',
+      sql`length(trim(${table.idempotencyKey})) > 0`,
+    ),
+
+    check(
+      'hold_operations_request_hash_format_check',
+      sql`${table.requestHash} ~ '^[a-fA-F0-9]{64}$'`,
     ),
 
     check(
@@ -123,10 +168,7 @@ export const holdOperations = pgTable(
       sql`length(trim(${table.reason})) > 0`,
     ),
 
-    index('hold_operations_hold_created_idx').on(
-      table.holdId,
-      table.createdAt,
-    ),
+    index('hold_operations_hold_created_idx').on(table.holdId, table.createdAt),
 
     index('hold_operations_journal_transaction_idx').on(
       table.journalTransactionId,

@@ -25,10 +25,8 @@ import {
 
 export const financialHoldStatus = pgEnum('financial_hold_status', [
   'ACTIVE',
-  'PARTIALLY_SETTLED',
-  'CAPTURED',
-  'RELEASED',
   'SETTLED',
+  'RELEASED',
   'EXPIRED',
 ]);
 
@@ -49,13 +47,13 @@ export const financialHolds = pgTable(
 
     amount: bigint('amount', { mode: 'bigint' }).notNull(),
 
-   capturedAmount: bigint('captured_amount', { mode: 'bigint' })
-  .notNull()
-  .default(sql`0`),
+    capturedAmount: bigint('captured_amount', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
 
-releasedAmount: bigint('released_amount', { mode: 'bigint' })
-  .notNull()
-  .default(sql`0`),
+    releasedAmount: bigint('released_amount', { mode: 'bigint' })
+      .notNull()
+      .default(sql`0`),
 
     status: financialHoldStatus('status')
       .notNull()
@@ -133,45 +131,34 @@ releasedAmount: bigint('released_amount', { mode: 'bigint' })
       sql`
         (
           ${table.status} = 'ACTIVE'
-          AND ${table.capturedAmount} = 0
-          AND ${table.releasedAmount} = 0
-        )
-        OR
-        (
-          ${table.status} = 'PARTIALLY_SETTLED'
           AND (
-            ${table.capturedAmount} > 0
-            OR ${table.releasedAmount} > 0
-          )
-          AND ${table.releasedAmount} <
-            ${table.amount} - ${table.capturedAmount}
+            ${table.amount} - ${table.capturedAmount} -
+            ${table.releasedAmount}
+          ) > 0
         )
         OR
         (
-          ${table.status} = 'CAPTURED'
+          ${table.status} = 'SETTLED'
           AND ${table.capturedAmount} = ${table.amount}
           AND ${table.releasedAmount} = 0
         )
         OR
         (
           ${table.status} = 'RELEASED'
-          AND ${table.capturedAmount} = 0
-          AND ${table.releasedAmount} = ${table.amount}
-        )
-        OR
-        (
-          ${table.status} = 'SETTLED'
-          AND ${table.capturedAmount} > 0
+          AND (
+            ${table.amount} - ${table.capturedAmount} -
+            ${table.releasedAmount}
+          ) = 0
           AND ${table.releasedAmount} > 0
-          AND ${table.releasedAmount} =
-            ${table.amount} - ${table.capturedAmount}
         )
         OR
         (
           ${table.status} = 'EXPIRED'
+          AND (
+            ${table.amount} - ${table.capturedAmount} -
+            ${table.releasedAmount}
+          ) = 0
           AND ${table.releasedAmount} > 0
-          AND ${table.releasedAmount} =
-            ${table.amount} - ${table.capturedAmount}
         )
       `,
     ),
@@ -226,9 +213,7 @@ releasedAmount: bigint('released_amount', { mode: 'bigint' })
 
     index('financial_holds_expiry_idx')
       .on(table.expiresAt)
-      .where(
-        sql`${table.status} IN ('ACTIVE', 'PARTIALLY_SETTLED')`,
-      ),
+      .where(sql`${table.status} = 'ACTIVE'`),
   ],
 );
 
