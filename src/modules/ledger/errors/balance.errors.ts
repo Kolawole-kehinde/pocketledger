@@ -19,11 +19,22 @@ export class InsufficientAvailableBalanceException extends ConflictException{
      }
 }
 
+export class NegativeBalanceNotAllowedException extends ConflictException{
+      constructor(ledgerAccountId: string, postedBalance: bigint){
+         super({
+              code: 'NEGATIVE_BALANCE_NOT_ALLOWED',
+              message: 'Ledger account cannot have a negative balance',
+              ledgerAccountId,
+              postedBalance: postedBalance.toString()
+         })
+      }
+}
+
 export class BalanceProjectionMissingException  extends InternalServerErrorException{
      constructor(ledgerAccountId: string){
         super({
             code:'BALANCE_PROJECTION_MISSING',
-            message: 'Balance projectiom is missing.',
+            message: 'Balance projection is missing.',
             ledgerAccountId
         })
      }
@@ -34,7 +45,7 @@ export class BalanceAccountContextMissingException extends InternalServerErrorEx
      constructor(ledgerAccountId: string){
         super({
             code: 'BALANCE_ACCOUNT_CONTEXT_MISSING',
-            mesage: 'Authoritative account context is missing.',
+            message: 'Authoritative account context is missing.',
             ledgerAccountId
         })
      }

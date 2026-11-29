@@ -14,7 +14,9 @@ export interface BalanceAccountContext{
     id: string;
     ownerType: 'CUSTOMER' | 'SYSTEM';
     accountPurpose: LedgerAccountPurpose;
-    normalBalance: BalanceDirection
+    normalBalance: BalanceDirection;
+    /** Authoritative setting for SYSTEM accounts; undefined when not applicable. */
+    allowNegativeBalance?: boolean | null;
 }
 export interface BalancePostingEntry {
   ledgerAccountId: string;

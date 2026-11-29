@@ -1,7 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { asc, eq, inArray } from 'drizzle-orm';
 import { DATABASE } from '../../../infrastructure/database/database.provider.js';
-import type { Database, DatabaseTransaction} from '../../../infrastructure/database/database.types.js';
+import type {
+  Database,
+  DatabaseExecutor,
+  DatabaseTransaction,
+} from '../../../infrastructure/database/database.types.js';
 import {
   chartOfAccounts,
   JournalTransaction,
@@ -12,6 +16,7 @@ import {
   LedgerEntry,
   NewJournalTransaction,
   NewLedgerEntry,
+  systemAccountDefinitions,
 } from '../../../infrastructure/database/schema/index.js';
 
 @Injectable()
@@ -22,15 +27,19 @@ export class JournalTransactionRepository {
   ) {}
 
   /**
-   * Fetches ledger accounts matching the supplied IDs.
-    Uses the injected database because this is a preliminary read.
+   * Fetches ledger accounts matching the supplied IDs. Pass the active
+   * transaction when posting is composed into another workflow so the
+   * preliminary read sees that workflow's uncommitted state.
    * Missing accounts are handled by the service.
    */
-  async findLedgerAccountsByIds(ids: string[]): Promise<LedgerAccount[]> {
+  async findLedgerAccountsByIds(
+    ids: string[],
+    executor: DatabaseExecutor = this.db,
+  ): Promise<LedgerAccount[]> {
     if (ids.length === 0) {
       return [];
     }
-    return this.db
+    return executor
       .select()
       .from(ledgerAccounts)
       .where(inArray(ledgerAccounts.id, ids));
@@ -107,6 +116,34 @@ export class JournalTransactionRepository {
       .returning();
 
     return journal ?? null;
+  }
+
+  /**
+   * Reads the authoritative negative-balance setting for system account
+   * definitions. Called inside the posting transaction so the policy decision
+   * uses the same committed snapshot as the journal and balance updates.
+   */
+  async findAllowNegativeBalanceByDefinitionIds(
+    tx: DatabaseTransaction,
+    definitionIds: string[],
+  ): Promise<Map<string, boolean>> {
+    const uniqueIds = [...new Set(definitionIds)];
+
+    if (uniqueIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await tx
+      .select({
+        id: systemAccountDefinitions.id,
+        allowNegativeBalance: systemAccountDefinitions.allowNegativeBalance,
+      })
+      .from(systemAccountDefinitions)
+      .where(inArray(systemAccountDefinitions.id, uniqueIds));
+
+    return new Map(
+      rows.map((row) => [row.id, row.allowNegativeBalance]),
+    );
   }
 
   async findNormalBalancesByChartAccountIds(

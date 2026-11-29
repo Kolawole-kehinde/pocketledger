@@ -76,16 +76,21 @@ export class BalanceRepository {
 
     const ids = sortedUpdates.map((update) => update.ledgerAccountId);
 
-    const buildCase = (
-      column: typeof ledgerAccountBalances.ledgerAccountId,
-      values: (string | bigint | Date)[],
-    ) => sql`
-      CASE ${column}
+    // Drizzle binds primitive template values as untyped parameters. In a
+    // CASE expression PostgreSQL cannot infer the target column type from the
+    // branch value (SQLSTATE 42804), so each branch is cast to the type of the
+    // column it is assigned to. Amounts stay strings until the cast, which
+    // keeps every digit intact instead of routing money through a JS number.
+    type CaseValue = string | Date;
+    type CaseCast = '::numeric' | '::bigint' | '::timestamptz';
+
+    const buildCase = (values: CaseValue[], cast: CaseCast) => sql`
+      CASE ${ledgerAccountBalances.ledgerAccountId}
       ${sql.join(
         sortedUpdates.map(
           (update, index) => sql`
             WHEN ${update.ledgerAccountId}
-            THEN ${values[index]}
+            THEN ${values[index]}${sql.raw(cast)}
           `,
         ),
         sql` `,
@@ -94,28 +99,28 @@ export class BalanceRepository {
     `;
 
     const totalDebitsCase = buildCase(
-      ledgerAccountBalances.ledgerAccountId,
       sortedUpdates.map((update) => update.totalDebits.toString()),
+      '::numeric',
     );
 
     const totalCreditsCase = buildCase(
-      ledgerAccountBalances.ledgerAccountId,
       sortedUpdates.map((update) => update.totalCredits.toString()),
+      '::numeric',
     );
 
     const postedBalanceCase = buildCase(
-      ledgerAccountBalances.ledgerAccountId,
       sortedUpdates.map((update) => update.postedBalance.toString()),
+      '::numeric',
     );
 
     const versionCase = buildCase(
-      ledgerAccountBalances.ledgerAccountId,
-      sortedUpdates.map((update) => update.version),
+      sortedUpdates.map((update) => update.version.toString()),
+      '::bigint',
     );
 
     const lastEntryAtCase = buildCase(
-      ledgerAccountBalances.ledgerAccountId,
       sortedUpdates.map((update) => update.lastEntryAt),
+      '::timestamptz',
     );
 
     await tx

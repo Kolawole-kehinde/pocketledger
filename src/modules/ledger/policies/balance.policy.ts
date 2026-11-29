@@ -4,6 +4,7 @@ import {
   InvalidBalanceAccountConfigurationException,
   InvalidBalanceMovementException,
   InsufficientAvailableBalanceException,
+  NegativeBalanceNotAllowedException,
 } from '../errors/balance.errors.js';
 
 import type {
@@ -72,6 +73,15 @@ export class BalancePolicy {
         account.id,
       );
     }
+
+    if (
+      account.ownerType === 'SYSTEM' &&
+      typeof account.allowNegativeBalance !== 'boolean'
+    ) {
+      throw new InvalidBalanceAccountConfigurationException(
+        account.id,
+      );
+    }
   }
 
   calculateNetDelta(
@@ -90,6 +100,20 @@ export class BalancePolicy {
   ): bigint {
     const newAvailableBalance =
       newPostedBalance - currentBalance.heldAmount;
+
+    // System negative-balance policy is checked here, alongside the customer
+    // available-balance rule, because both depend on the same freshly
+    // computed posted balance under the locked projection row.
+    if (
+      account.ownerType === 'SYSTEM' &&
+      account.allowNegativeBalance !== true &&
+      newPostedBalance < 0n
+    ) {
+      throw new NegativeBalanceNotAllowedException(
+        account.id,
+        newPostedBalance,
+      );
+    }
 
     if (
       account.ownerType === 'CUSTOMER' &&
