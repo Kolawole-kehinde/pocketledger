@@ -9,7 +9,7 @@ import {
   holdOperations,
   ledgerAccountBalances,
 } from '../../../infrastructure/database/schema/index.js';
-import { eq, sql } from 'drizzle-orm';
+import { and, asc, eq, lte, sql } from 'drizzle-orm';
 import type {
   FinancialHold,
   HoldOperation,
@@ -144,12 +144,32 @@ export class FinancialHoldRepository {
       .update(ledgerAccountBalances)
       .set({
         heldAmount: sql`${ledgerAccountBalances.heldAmount} - ${data.amount}`,
-        version: sql`${ledgerAccountBalances.version} - 1`,
+        version: sql`${ledgerAccountBalances.version} + 1`, // Always + 1
         updatedAt: data.updatedAt ?? new Date(),
       })
       .where(eq(ledgerAccountBalances.ledgerAccountId, data.ledgerAccountId))
       .returning();
 
     return balance ?? null;
+  }
+
+  async findExpiredActiveHolds(
+    now: Date,
+    limit: number,
+  ): Promise<Array<{ id: string; ledgerAccountId: string }>> {
+    return this.db
+      .select({
+        id: financialHolds.id,
+        ledgerAccountId: financialHolds.ledgerAccountId,
+      })
+      .from(financialHolds)
+      .where(
+        and(
+          eq(financialHolds.status, 'ACTIVE'),
+          lte(financialHolds.expiresAt, now),
+        ),
+      )
+      .orderBy(asc(financialHolds.expiresAt), asc(financialHolds.id))
+      .limit(limit);
   }
 }
