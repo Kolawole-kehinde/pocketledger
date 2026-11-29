@@ -7,8 +7,9 @@ import type {
 import {
   financialHolds,
   holdOperations,
+  ledgerAccountBalances,
 } from '../../../infrastructure/database/schema/index.js';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type {
   FinancialHold,
   HoldOperation,
@@ -107,5 +108,24 @@ tx: DatabaseTransaction): Promise<FinancialHold | null> {
     .returning();
 
     return hold ?? null
+  };
+
+  async incrementHeldAmount(data:{
+    ledgerAccountId: string;
+    amount: bigint;
+    updatedAt?: Date;
+  },
+tx: DatabaseTransaction){
+       const [balance] = await tx
+       .update(ledgerAccountBalances)
+       .set({
+        heldAmount: sql`${ledgerAccountBalances.heldAmount} + ${data.amount}`,
+        version: sql`${ledgerAccountBalances.version} + 1`,
+        updatedAt: data.updatedAt ?? new Date()
+       })
+       .where(eq(ledgerAccountBalances.ledgerAccountId, data.ledgerAccountId))
+       .returning()
+
+       return balance ?? null
   }
 }
