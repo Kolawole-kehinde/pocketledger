@@ -65,18 +65,26 @@ export class FinancialHoldRepository {
   }
 
   async createHold(
-    data: NewFinancialHold ,
+    data: NewFinancialHold,
     tx: DatabaseTransaction,
-  ):Promise<FinancialHold | null> {
+  ): Promise<FinancialHold | null> {
     const [hold] = await tx
     .insert(financialHolds)
     .values(data)
     .returning();
 
-    return hold ?? null
+    return hold ?? null;
   }
 
-  async createHoldOperation(data: NewHoldOperation, tx: DatabaseTransaction): {
+  async createHoldOperation(
+    data: NewHoldOperation,
+    tx: DatabaseTransaction,
+  ): Promise<HoldOperation | null> {
+    const [hold] = await tx
+    .insert(holdOperations)
+    .values(data)
+    .returning();
 
+    return hold ?? null;
   }
 }
