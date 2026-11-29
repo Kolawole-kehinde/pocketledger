@@ -87,45 +87,69 @@ export class FinancialHoldRepository {
     return hold ?? null;
   }
 
-  async updateHoldAmounts(data: {
-    holdId: string;
-    capturedAmount: bigint;
-    releasedAmount: bigint;
-    status: FinancialHoldStatus;
-    updatedAt?: Date;
-  },
-tx: DatabaseTransaction): Promise<FinancialHold | null> {
-
+  async updateHoldAmounts(
+    data: {
+      holdId: string;
+      capturedAmount: bigint;
+      releasedAmount: bigint;
+      status: FinancialHoldStatus;
+      updatedAt?: Date;
+    },
+    tx: DatabaseTransaction,
+  ): Promise<FinancialHold | null> {
     const [hold] = await tx
-    .update(financialHolds)
-    .set({
+      .update(financialHolds)
+      .set({
         capturedAmount: data.capturedAmount,
         releasedAmount: data.releasedAmount,
         status: data.status,
-        updatedAt: data.updatedAt
-    })
-    .where(eq(financialHolds.id, data.holdId))
-    .returning();
+        updatedAt: data.updatedAt,
+      })
+      .where(eq(financialHolds.id, data.holdId))
+      .returning();
 
-    return hold ?? null
-  };
+    return hold ?? null;
+  }
 
-  async incrementHeldAmount(data:{
-    ledgerAccountId: string;
-    amount: bigint;
-    updatedAt?: Date;
-  },
-tx: DatabaseTransaction){
-       const [balance] = await tx
-       .update(ledgerAccountBalances)
-       .set({
+  async incrementHeldAmount(
+    data: {
+      ledgerAccountId: string;
+      amount: bigint;
+      updatedAt?: Date;
+    },
+    tx: DatabaseTransaction,
+  ) {
+    const [balance] = await tx
+      .update(ledgerAccountBalances)
+      .set({
         heldAmount: sql`${ledgerAccountBalances.heldAmount} + ${data.amount}`,
         version: sql`${ledgerAccountBalances.version} + 1`,
-        updatedAt: data.updatedAt ?? new Date()
-       })
-       .where(eq(ledgerAccountBalances.ledgerAccountId, data.ledgerAccountId))
-       .returning()
+        updatedAt: data.updatedAt ?? new Date(),
+      })
+      .where(eq(ledgerAccountBalances.ledgerAccountId, data.ledgerAccountId))
+      .returning();
 
-       return balance ?? null
+    return balance ?? null;
+  }
+
+  async decrementHeldAmount(
+    data: {
+      ledgerAccountId: string;
+      amount: bigint;
+      updatedAt?: Date;
+    },
+    tx: DatabaseTransaction,
+  ) {
+    const [balance] = await tx
+      .update(ledgerAccountBalances)
+      .set({
+        heldAmount: sql`${ledgerAccountBalances.heldAmount} - ${data.amount}`,
+        version: sql`${ledgerAccountBalances.version} - 1`,
+        updatedAt: data.updatedAt ?? new Date(),
+      })
+      .where(eq(ledgerAccountBalances.ledgerAccountId, data.ledgerAccountId))
+      .returning();
+
+    return balance ?? null;
   }
 }
