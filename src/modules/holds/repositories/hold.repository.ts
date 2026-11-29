@@ -15,7 +15,11 @@ import type {
   NewFinancialHold,
   NewHoldOperation,
 } from '../../../infrastructure/database/schema/index.js';
-import { FinancialHoldSnapshot } from '../types/financial-hold.types.js';
+import {
+  FinancialHoldSnapshot,
+  FinancialHoldStatus,
+} from '../types/financial-hold.types.js';
+import { text } from 'stream/consumers';
 
 @Injectable()
 export class FinancialHoldRepository {
@@ -68,10 +72,7 @@ export class FinancialHoldRepository {
     data: NewFinancialHold,
     tx: DatabaseTransaction,
   ): Promise<FinancialHold | null> {
-    const [hold] = await tx
-    .insert(financialHolds)
-    .values(data)
-    .returning();
+    const [hold] = await tx.insert(financialHolds).values(data).returning();
 
     return hold ?? null;
   }
@@ -80,11 +81,31 @@ export class FinancialHoldRepository {
     data: NewHoldOperation,
     tx: DatabaseTransaction,
   ): Promise<HoldOperation | null> {
-    const [hold] = await tx
-    .insert(holdOperations)
-    .values(data)
-    .returning();
+    const [hold] = await tx.insert(holdOperations).values(data).returning();
 
     return hold ?? null;
+  }
+
+  async updateHoldAmounts(data: {
+    holdId: string;
+    capturedAmount: bigint;
+    releasedAmount: bigint;
+    status: FinancialHoldStatus;
+    updatedAt?: Date;
+  },
+tx: DatabaseTransaction): Promise<FinancialHold | null> {
+
+    const [hold] = await tx
+    .update(financialHolds)
+    .set({
+        capturedAmount: data.capturedAmount,
+        releasedAmount: data.releasedAmount,
+        status: data.status,
+        updatedAt: data.updatedAt
+    })
+    .where(eq(financialHolds.id, data.holdId))
+    .returning();
+
+    return hold ?? null
   }
 }
