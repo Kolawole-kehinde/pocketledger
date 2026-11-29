@@ -13,6 +13,7 @@ import type {
   FinancialHold,
   HoldOperation,
   NewFinancialHold,
+  NewHoldOperation,
 } from '../../../infrastructure/database/schema/index.js';
 import { FinancialHoldSnapshot } from '../types/financial-hold.types.js';
 
@@ -73,5 +74,9 @@ export class FinancialHoldRepository {
     .returning();
 
     return hold ?? null
+  }
+
+  async createHoldOperation(data: NewHoldOperation, tx: DatabaseTransaction): {
+
   }
 }
