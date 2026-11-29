@@ -1,0 +1,77 @@
+import { Inject, Injectable } from '@nestjs/common';
+import type {
+  Database,
+  DatabaseExecutor,
+  DatabaseTransaction,
+} from '../../../infrastructure/database/database.types.js';
+import {
+  financialHolds,
+  holdOperations,
+} from '../../../infrastructure/database/schema/index.js';
+import { eq } from 'drizzle-orm';
+import type {
+  FinancialHold,
+  HoldOperation,
+  NewFinancialHold,
+} from '../../../infrastructure/database/schema/index.js';
+import { FinancialHoldSnapshot } from '../types/financial-hold.types.js';
+
+@Injectable()
+export class FinancialHoldRepository {
+  constructor(
+    @Inject('DATABASE')
+    private readonly db: Database,
+  ) {}
+
+  async findHoldById(
+    id: string,
+    tx: DatabaseExecutor = this.db,
+  ): Promise<FinancialHold | null> {
+    const [hold] = await tx
+      .select()
+      .from(financialHolds)
+      .where(eq(financialHolds.id, id))
+      .limit(1);
+
+    return hold ?? null;
+  }
+
+  async findHoldByIdForUpdate(
+    id: string,
+    executor: DatabaseTransaction,
+  ): Promise<FinancialHold | null> {
+    const [hold] = await executor
+      .select()
+      .from(financialHolds)
+      .where(eq(financialHolds.id, id))
+      .limit(1)
+      .for('update');
+
+    return hold ?? null;
+  }
+
+  async findOperationByIdempotencyKey(
+    id: string,
+    tx: DatabaseTransaction,
+  ): Promise<HoldOperation | null> {
+    const [hold] = await tx
+      .select()
+      .from(holdOperations)
+      .where(eq(holdOperations.idempotencyKey, id))
+      .limit(1);
+
+    return hold ?? null;
+  }
+
+  async createHold(
+    data: NewFinancialHold ,
+    tx: DatabaseTransaction,
+  ):Promise<FinancialHold | null> {
+    const [hold] = await tx
+    .insert(financialHolds)
+    .values(data)
+    .returning();
+
+    return hold ?? null
+  }
+}
