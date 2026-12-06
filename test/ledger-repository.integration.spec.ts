@@ -368,7 +368,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
         expect.arrayContaining([
           expect.objectContaining({
             chartAccountId: fixture.chartIds[0],
-            normalBalance: 'DEBIT',
+            normalBalance: 'CREDIT',
           }),
           expect.objectContaining({
             chartAccountId: fixture.chartIds[1],
@@ -425,7 +425,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
         ]),
       );
       await pool.query(
-        `UPDATE ledger_account_balances SET held_amount = 75, total_debits = 500,
+        `UPDATE ledger_account_balances SET held_amount = 75, total_credits = 500,
                 posted_balance = 500, version = 3 WHERE ledger_account_id = $1`,
         [fixture.walletId],
       );
@@ -442,7 +442,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
         [fixture.systemCashId, fixture.walletId].sort(),
       );
       expect(locked.find((row) => row.ledgerAccountId === fixture.walletId)).toMatchObject({
-        totalDebits: 500n,
+        totalCredits: 500n,
         postedBalance: 500n,
         heldAmount: 75n,
         version: 3n,
@@ -470,8 +470,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
         services.balanceRepository.updateBalanceRows(tx, [
           {
             ledgerAccountId: fixture.walletId,
-            totalDebits: 1_000n,
-            totalCredits: 250n,
+            totalDebits: 250n,
+            totalCredits: 1_000n,
             postedBalance: 750n,
             version: 1n,
             lastEntryAt: postedAt,
@@ -488,8 +488,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
       );
 
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-        totalDebits: 1_000n,
-        totalCredits: 250n,
+        totalDebits: 250n,
+        totalCredits: 1_000n,
         postedBalance: 750n,
         heldAmount: 42n,
         version: 1n,
@@ -526,7 +526,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
             ledgerAccountId: fixture.walletId,
             totalDebits: debits,
             totalCredits: credits,
-            postedBalance: 10n ** 30n,
+            postedBalance: -(10n ** 30n),
             version,
             lastEntryAt: postedAt,
           },
@@ -536,7 +536,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
         totalDebits: debits,
         totalCredits: credits,
-        postedBalance: 10n ** 30n,
+        postedBalance: -(10n ** 30n),
         heldAmount: 0n,
         version,
         lastEntryAt: postedAt,
@@ -587,7 +587,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal and Balance repository integration 
 
       await expectSqlState(
         pool.query(
-          `UPDATE ledger_account_balances SET total_debits = 10, posted_balance = 11
+          `UPDATE ledger_account_balances SET total_credits = 10, posted_balance = 11
            WHERE ledger_account_id = $1`,
           [fixture.walletId],
         ),

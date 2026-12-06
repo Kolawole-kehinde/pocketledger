@@ -53,14 +53,14 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance transaction atomicity (real
 
   it('rolls back journal and entries when balance validation fails after journal creation', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance, held_amount)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance, held_amount)
        VALUES ($1, 1000, 1000, 300)`,
       [fixture.walletId],
     );
     const input = posting(fixture, {
       entries: [
-        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 701n },
-        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 701n },
+        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 701n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 701n },
       ],
     });
 
@@ -75,7 +75,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance transaction atomicity (real
       entries: [],
     });
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 1_000n,
+      totalDebits: 0n,
+      totalCredits: 1_000n,
       postedBalance: 1_000n,
       heldAmount: 300n,
       version: 0n,

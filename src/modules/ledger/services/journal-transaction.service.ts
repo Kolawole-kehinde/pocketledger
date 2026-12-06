@@ -149,8 +149,9 @@ export class JournalTransactionService {
     const currency = normalizedEntries[0].account.currency;
 
     const journalId = randomUUID();
-    const now = new Date();
-    const postedAt = now;
+    const postedAt =
+      await this.journalTransactionRepository.getDatabaseNow(tx);
+    const now = postedAt;
 
     const journalReference = `JRN-${journalId}`;
 

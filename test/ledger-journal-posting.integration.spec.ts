@@ -83,14 +83,14 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
       expect.arrayContaining([
         expect.objectContaining({
           ledger_account_id: fixture.systemCashId,
-          entry_type: 'CREDIT',
+          entry_type: 'DEBIT',
           amount: '1000',
           currency: fixture.currencyCode,
           sequence_number: 1,
         }),
         expect.objectContaining({
           ledger_account_id: fixture.walletId,
-          entry_type: 'DEBIT',
+          entry_type: 'CREDIT',
           amount: '1000',
           currency: fixture.currencyCode,
           sequence_number: 2,
@@ -102,15 +102,15 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
     const wallet = await readBalance(pool, fixture.walletId);
 
     expect(cash).toMatchObject({
-      totalDebits: 0n,
-      totalCredits: 1_000n,
-      postedBalance: -1_000n,
+      totalDebits: 1_000n,
+      totalCredits: 0n,
+      postedBalance: 1_000n,
       heldAmount: 0n,
       version: 1n,
     });
     expect(wallet).toMatchObject({
-      totalDebits: 1_000n,
-      totalCredits: 0n,
+      totalDebits: 0n,
+      totalCredits: 1_000n,
       postedBalance: 1_000n,
       heldAmount: 0n,
       version: 1n,
@@ -122,25 +122,25 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
   it('aggregates repeated entries for the same account before updating its projection', async () => {
     const input = posting(fixture, {
       entries: [
-        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 400n },
-        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 300n },
-        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 200n },
-        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 100n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 400n },
+        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 300n },
+        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 200n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 100n },
       ],
     });
 
     await services.journalService.createPostingJournal(input);
 
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 500n,
-      totalCredits: 0n,
+      totalDebits: 0n,
+      totalCredits: 500n,
       postedBalance: 500n,
       version: 1n,
     });
     expect(await readBalance(pool, fixture.systemCashId)).toMatchObject({
-      totalDebits: 0n,
-      totalCredits: 500n,
-      postedBalance: -500n,
+      totalDebits: 500n,
+      totalCredits: 0n,
+      postedBalance: 500n,
       version: 1n,
     });
     const persisted = await readJournalAndEntries(pool, input.sourceReference);
@@ -271,7 +271,12 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
   it('enforces account status: frozen debit and closed accounts are rejected, frozen credit is allowed', async () => {
     await pool.query(`UPDATE ledger_accounts SET status = 'FROZEN' WHERE id = $1`, [fixture.walletId]);
 
-    const frozenDebit = posting(fixture);
+    const frozenDebit = posting(fixture, {
+      entries: [
+        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 1_000n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 1_000n },
+      ],
+    });
     await expect(
       services.journalService.createPostingJournal(frozenDebit),
     ).rejects.toMatchObject({
@@ -286,23 +291,18 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
     // Seed an existing wallet balance so the credit does not violate the
     // separate spendable-wallet available-balance policy.
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance)
        VALUES ($1, 2000, 2000)`,
       [fixture.walletId],
     );
 
-    const frozenCredit = posting(fixture, {
-      entries: [
-        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 1_000n },
-        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 1_000n },
-      ],
-    });
+    const frozenCredit = posting(fixture);
     const posted = await services.journalService.createPostingJournal(frozenCredit);
     expect(posted.status).toBe('POSTED');
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 2_000n,
-      totalCredits: 1_000n,
-      postedBalance: 1_000n,
+      totalDebits: 0n,
+      totalCredits: 3_000n,
+      postedBalance: 3_000n,
       version: 1n,
     });
 
@@ -331,7 +331,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
 
     const persisted = await readJournalAndEntries(pool, input.sourceReference);
     expect(persisted.entries).toHaveLength(2);
-    expect(await readBalance(pool, fixture.walletId)).toMatchObject({ version: 1n, totalDebits: 1_000n });
+    expect(await readBalance(pool, fixture.walletId)).toMatchObject({ version: 1n, totalCredits: 1_000n });
   });
 
   it('respects the cash system definition when allow_negative_balance is false', async () => {
@@ -343,7 +343,12 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
       [fixture.systemDefinitionIds[0]],
     );
 
-    const input = posting(fixture);
+    const input = posting(fixture, {
+      entries: [
+        { ledgerAccountId: fixture.savingsId, direction: 'DEBIT', amount: 1_000n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 1_000n },
+      ],
+    });
 
     await expect(
       services.journalService.createPostingJournal(input),
@@ -363,7 +368,12 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal posting integration (real PostgreSQ
   });
 
   it('allows a system account to go negative when its definition permits it', async () => {
-    const input = posting(fixture);
+    const input = posting(fixture, {
+      entries: [
+        { ledgerAccountId: fixture.savingsId, direction: 'DEBIT', amount: 1_000n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 1_000n },
+      ],
+    });
     const journal = await services.journalService.createPostingJournal(input);
 
     expect(journal.status).toBe('POSTED');

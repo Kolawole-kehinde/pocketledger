@@ -17,7 +17,7 @@ import {
   varchar,
 } from 'drizzle-orm/pg-core';
 
-import { financialHolds } from './financial-holds.schema.js';
+import { financialHolds, financialHoldStatus } from './financial-holds.schema.js';
 import { journalTransactions } from './journal-transactions.schema.js';
 
 export const holdOperationType = pgEnum('hold_operation_type', [
@@ -51,6 +51,11 @@ export const holdOperations = pgTable(
     sequenceNumber: integer('sequence_number').notNull(),
 
     journalTransactionId: uuid('journal_transaction_id'),
+
+    // The hold status produced by this operation. Idempotent replays return
+    // this stored outcome instead of the hold's later, possibly different,
+    // status.
+    resultingStatus: financialHoldStatus('resulting_status').notNull(),
 
     actorType: holdActorType('actor_type').notNull(),
 

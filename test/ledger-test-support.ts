@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '../src/infrastructure/database/schema/index.js';
 import type { Database } from '../src/infrastructure/database/database.types.js';
@@ -32,6 +32,56 @@ export function createTestPool(max = 20): Pool {
 
 export function createTestDb(pool: Pool): Database {
   return drizzle(pool, { schema });
+}
+
+/**
+ * Specific immutability triggers (migration 0028) that protect posted financial
+ * records. Integration tests create ephemeral fixtures and must remove them
+ * during teardown only. Cleanup runs inside a single transaction that disables
+ * only these named triggers and re-enables them before commit. DDL is
+ * transactional in PostgreSQL, so ROLLBACK also restores trigger state on error.
+ *
+ * Lock order matches the posting path (journal transaction before entries
+ * before hold operations) to avoid deadlocking concurrent suites.
+ */
+const IMMUTABLE_FINANCIAL_TRIGGERS = [
+  { table: 'journal_transactions', trigger: 'journal_transactions_immutable_when_posted' },
+  { table: 'ledger_entries', trigger: 'ledger_entries_immutable' },
+  { table: 'hold_operations', trigger: 'hold_operations_immutable' },
+] as const;
+
+export async function withFinancialRecordCleanup(
+  pool: Pool,
+  cleanup: (client: PoolClient) => Promise<void>,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const { table, trigger } of IMMUTABLE_FINANCIAL_TRIGGERS) {
+      await client.query(`ALTER TABLE "${table}" DISABLE TRIGGER "${trigger}"`);
+    }
+    await cleanup(client);
+    for (const { table, trigger } of IMMUTABLE_FINANCIAL_TRIGGERS) {
+      await client.query(`ALTER TABLE "${table}" ENABLE TRIGGER "${trigger}"`);
+      const { rows } = await client.query(
+        `SELECT t.tgenabled = 'O' AS enabled
+         FROM pg_trigger t
+         JOIN pg_class c ON c.oid = t.tgrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public' AND c.relname = $1 AND t.tgname = $2 AND NOT t.tgisinternal`,
+        [table, trigger],
+      );
+      if (rows[0]?.enabled !== true) {
+        throw new Error(`Safety failure: trigger ${trigger} on ${table} was not restored during cleanup.`);
+      }
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export interface Services {
@@ -81,6 +131,18 @@ function randomCurrencyCode(): string {
     .join('');
 }
 
+function pgErrorDetails(error: unknown): { code?: string; constraint?: string } {
+  const direct = error as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+  if (direct?.code) return { code: direct.code, constraint: direct.constraint };
+  if (direct?.cause?.code) return { code: direct.cause.code, constraint: direct.cause.constraint };
+  return {};
+}
+
+function isCurrencyCodeConflict(error: unknown): boolean {
+  const { code, constraint } = pgErrorDetails(error);
+  return code === '23505' && constraint === 'currencies_code_unique';
+}
+
 /**
  * Creates a fully isolated set of ledger accounts backed by real rows.
  * All created rows are removed by cleanup(); no truncation is used so the
@@ -89,7 +151,7 @@ function randomCurrencyCode(): string {
 export async function createLedgerFixture(pool: Pool): Promise<LedgerFixture> {
   const db = createTestDb(pool);
   const tag = randomUUID();
-  const currencyCode = randomCurrencyCode();
+  let currencyCode = randomCurrencyCode();
 
   const chartIds = {
     wallet: randomUUID(),
@@ -110,22 +172,25 @@ export async function createLedgerFixture(pool: Pool): Promise<LedgerFixture> {
     revenue: randomUUID(),
   };
 
-  await db.transaction(async (tx) => {
-    await tx.insert(schema.currencies).values({
-      id: randomUUID(),
-      code: currencyCode,
-      name: `Test currency ${tag}`,
-      minorUnit: 2,
-      isActive: true,
-    });
+  const MAX_CURRENCY_ATTEMPTS = 25;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.transaction(async (tx) => {
+        await tx.insert(schema.currencies).values({
+          id: randomUUID(),
+          code: currencyCode,
+          name: `Test currency ${tag}`,
+          minorUnit: 2,
+          isActive: true,
+        });
 
     await tx.insert(schema.chartOfAccounts).values([
       {
         id: chartIds.wallet,
         code: `${tag}-wallet`,
-        name: 'Test wallet asset',
-        accountType: 'ASSETS',
-        normalBalance: 'DEBIT',
+        name: 'Test wallet liability',
+        accountType: 'LIABILITY',
+        normalBalance: 'CREDIT',
       },
       {
         id: chartIds.savings,
@@ -209,7 +274,16 @@ export async function createLedgerFixture(pool: Pool): Promise<LedgerFixture> {
         status: 'ACTIVE',
       },
     ]);
-  });
+      });
+      break;
+    } catch (error) {
+      if (isCurrencyCodeConflict(error) && attempt < MAX_CURRENCY_ATTEMPTS) {
+        currencyCode = randomCurrencyCode();
+        continue;
+      }
+      throw error;
+    }
+  }
 
   const allAccountIds = Object.values(accountIds);
   const allChartIds = Object.values(chartIds);
@@ -225,31 +299,35 @@ export async function createLedgerFixture(pool: Pool): Promise<LedgerFixture> {
     systemDefinitionIds: allDefinitionIds,
     accountIds: allAccountIds,
     cleanup: async () => {
-      await pool.query(
-        `DELETE FROM ledger_entries WHERE currency = $1`,
-        [currencyCode],
-      );
-      await pool.query(
-        `DELETE FROM journal_transactions WHERE currency = $1`,
-        [currencyCode],
-      );
-      await pool.query(
-        `DELETE FROM ledger_account_balances WHERE ledger_account_id = ANY($1::uuid[])`,
-        [allAccountIds],
-      );
-      await pool.query(
-        `DELETE FROM ledger_accounts WHERE id = ANY($1::uuid[])`,
-        [allAccountIds],
-      );
-      await pool.query(
-        `DELETE FROM "system-account-definitions" WHERE id = ANY($1::uuid[])`,
-        [allDefinitionIds],
-      );
-      await pool.query(
-        `DELETE FROM chart_of_accounts WHERE id = ANY($1::uuid[])`,
-        [allChartIds],
-      );
-      await pool.query(`DELETE FROM currencies WHERE code = $1`, [currencyCode]);
+      await withFinancialRecordCleanup(pool, async (client) => {
+        await client.query(
+          `DELETE FROM ledger_entries WHERE currency = $1`,
+          [currencyCode],
+        );
+        await client.query(
+          `DELETE FROM journal_transactions WHERE currency = $1`,
+          [currencyCode],
+        );
+        await client.query(
+          `DELETE FROM ledger_account_balances WHERE ledger_account_id = ANY($1::uuid[])`,
+          [allAccountIds],
+        );
+        await client.query(
+          `DELETE FROM ledger_accounts WHERE id = ANY($1::uuid[])`,
+          [allAccountIds],
+        );
+        await client.query(
+          `DELETE FROM "system-account-definitions" WHERE id = ANY($1::uuid[])`,
+          [allDefinitionIds],
+        );
+        await client.query(
+          `DELETE FROM chart_of_accounts WHERE id = ANY($1::uuid[])`,
+          [allChartIds],
+        );
+        await client.query(`DELETE FROM currencies WHERE code = $1`, [
+          currencyCode,
+        ]);
+      });
     },
   };
 }
@@ -267,12 +345,12 @@ export function posting(
     entries: [
       {
         ledgerAccountId: fixture.systemCashId,
-        direction: 'CREDIT',
+        direction: 'DEBIT',
         amount: 1_000n,
       },
       {
         ledgerAccountId: fixture.walletId,
-        direction: 'DEBIT',
+        direction: 'CREDIT',
         amount: 1_000n,
       },
     ],

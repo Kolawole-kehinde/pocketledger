@@ -1,8 +1,8 @@
-import { LedgerAccountPurpose } from "../../ledger/types/balance.types.js";
+import { LedgerAccountPurpose } from '../../ledger/types/balance.types.js';
 
+export type FinancialHoldStatus = 'ACTIVE' | 'SETTLED' | 'RELEASED' | 'EXPIRED';
 
-export type FinancialHoldStatus =
-  | 'ACTIVE'
+export type FinancialHoldTerminalReason =
   | 'SETTLED'
   | 'RELEASED'
   | 'EXPIRED';
@@ -22,6 +22,8 @@ export interface HoldEligibleAccount {
   accountPurpose: LedgerAccountPurpose;
   status: 'ACTIVE' | 'FROZEN' | 'CLOSED';
   currency: string;
+  normalBalance?: 'DEBIT' | 'CREDIT';
+  allowNegativeBalance?: boolean | null;
 }
 
 export interface AccountBalanceProjectionSnapshot {
@@ -74,5 +76,68 @@ export interface ExpireHoldPolicyInput {
   hold: FinancialHoldSnapshot;
   account: HoldEligibleAccount;
   projection: AccountBalanceProjectionSnapshot;
+  actor: HoldActor;
   now: Date;
+}
+
+export interface PlaceHoldRequest {
+  ledgerAccountId: string;
+  amount: bigint;
+  currency: string;
+  expiresAt?: Date | null;
+  reference: string;
+  reason: string;
+  sourceModule: string;
+  sourceReference: string;
+  idempotencyScopeId: string;
+  idempotencyKey: string;
+  requestHash: string;
+
+  actor: HoldActor;
+}
+
+export interface CaptureHoldRequest {
+  holdId: string;
+  /** Ledger account that receives the captured value. */
+  destinationLedgerAccountId: string;
+  amount: bigint;
+  reference: string;
+  reason: string;
+  idempotencyScopeId: string;
+  idempotencyKey: string;
+  requestHash: string;
+  actor: HoldActor;
+}
+
+export interface ReleaseHoldRequest {
+  holdId: string;
+  amount: bigint;
+  reference: string;
+  reason: string;
+  idempotencyScopeId: string;
+  idempotencyKey: string;
+  requestHash: string;
+  actor: HoldActor;
+}
+
+export interface ExpireHoldRequest {
+  holdId: string;
+  reference: string;
+  reason: string;
+  idempotencyScopeId: string;
+  idempotencyKey: string;
+  requestHash: string;
+  actor: HoldActor;
+}
+
+export interface FinancialHoldResult {
+  holdId: string;
+  operationId: string;
+  status: string;
+  replayed: boolean;
+}
+
+export interface FinancialHoldOperationResult extends FinancialHoldResult {
+  /** Populated for CAPTURE, which posts a journal; null otherwise. */
+  journalTransactionId: string | null;
 }

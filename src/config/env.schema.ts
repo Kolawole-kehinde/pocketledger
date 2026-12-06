@@ -106,6 +106,25 @@ export const envSchema = z.object({
     .string()
     .min(1, 'EMAIL_PAYLOAD_ENCRYPTION_ACTIVE_VERSION is required'),
 
+  FINANCIAL_HOLD_EXPIRY_ENABLED: booleanFromString
+    .optional()
+    .transform((value) => value ?? true),
+  FINANCIAL_HOLD_EXPIRY_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(60 * 1000),
+  FINANCIAL_HOLD_EXPIRY_BATCH_SIZE: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(100),
+  FINANCIAL_HOLD_EXPIRY_MAX_BATCHES_PER_RUN: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10),
+
   EMAIL_DELIVERY_DRIVER: z.enum(['smtp', 'brevo']).default('smtp'),
   EMAIL_OUTBOX_POLL_INTERVAL_MS: z.coerce.number().int().positive().optional(),
 

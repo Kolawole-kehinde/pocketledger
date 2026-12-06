@@ -58,7 +58,8 @@ describe.skipIf(!TEST_DATABASE_URL)(
         journal: { status: 'POSTED' },
       });
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-        totalDebits: 1_000n,
+        totalDebits: 0n,
+        totalCredits: 1_000n,
         postedBalance: 1_000n,
         version: 1n,
       });
@@ -158,7 +159,7 @@ describe.skipIf(!TEST_DATABASE_URL)(
 
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
         version: 1n,
-        totalDebits: 1_000n,
+        totalCredits: 1_000n,
       });
     });
 
@@ -188,14 +189,14 @@ describe.skipIf(!TEST_DATABASE_URL)(
       const db = createTestDb(pool);
       const composed = posting(fixture, {
         entries: [
-          { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 300n },
-          { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 300n },
+          { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 300n },
+          { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 300n },
         ],
       });
       const direct = posting(fixture, {
         entries: [
-          { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 500n },
-          { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 500n },
+          { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 500n },
+          { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 500n },
         ],
       });
 
@@ -211,7 +212,8 @@ describe.skipIf(!TEST_DATABASE_URL)(
         'POSTED',
       ]);
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-        totalDebits: 800n,
+        totalDebits: 0n,
+        totalCredits: 800n,
         postedBalance: 800n,
         version: 2n,
       });

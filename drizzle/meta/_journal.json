@@ -183,6 +183,41 @@
       "when": 1795956992404,
       "tag": "0025_solid_hulk",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796245676223,
+      "tag": "0026_concerned_kronos",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796245677223,
+      "tag": "0027_black_payback",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796245678223,
+      "tag": "0028_immutable_posted_financial_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796245679223,
+      "tag": "0029_financial_holds_require_spendable_wallet",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796245679323,
+      "tag": "0030_financial_hold_recovery_convergence",
+      "breakpoints": true
     }
   ]
 }

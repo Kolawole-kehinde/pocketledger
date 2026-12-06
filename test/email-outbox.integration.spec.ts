@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { Test } from '@nestjs/testing';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { and, eq } from 'drizzle-orm';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DatabaseModule } from '../src/infrastructure/database/database.module.js';
 import { DATABASE } from '../src/infrastructure/database/database.provider.js';
 import type { Database } from '../src/infrastructure/database/database.types.js';
@@ -83,6 +83,15 @@ describe.skipIf(!recipient)('EmailOutboxWorker integration', () => {
     repository = moduleRef.get(EmailOutboxRepository);
     encryptionService = moduleRef.get(EmailPayloadEncryptionService);
     worker = moduleRef.get(EmailOutboxWorker);
+
+    // This suite owns the outbox table and relies on its own jobs being inside
+    // the first claim batch. Clear rows left behind by earlier runs so a full
+    // queue cannot push this run's jobs past the batch limit.
+    await db.delete(emailOutbox);
+  });
+
+  afterAll(async () => {
+    await db.delete(emailOutbox);
   });
 
   it('should deliver an encrypted email and mark the job as sent', async () => {

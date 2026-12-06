@@ -30,6 +30,11 @@ export const financialHoldStatus = pgEnum('financial_hold_status', [
   'EXPIRED',
 ]);
 
+export const financialHoldTerminalReason = pgEnum(
+  'financial_hold_terminal_reason',
+  ['SETTLED', 'RELEASED', 'EXPIRED'],
+);
+
 export const financialHolds = pgTable(
   'financial_holds',
   {
@@ -58,6 +63,8 @@ export const financialHolds = pgTable(
     status: financialHoldStatus('status')
       .notNull()
       .default('ACTIVE'),
+
+    terminalReason: financialHoldTerminalReason('terminal_reason'),
 
     reference: varchar('reference', { length: 100 }).notNull(),
 
@@ -139,26 +146,53 @@ export const financialHolds = pgTable(
         OR
         (
           ${table.status} = 'SETTLED'
-          AND ${table.capturedAmount} = ${table.amount}
-          AND ${table.releasedAmount} = 0
+          AND (
+            ${table.amount} - ${table.capturedAmount} - ${table.releasedAmount}
+          ) = 0
+          AND ${table.capturedAmount} > 0
         )
         OR
         (
           ${table.status} = 'RELEASED'
           AND (
-            ${table.amount} - ${table.capturedAmount} -
-            ${table.releasedAmount}
+            ${table.amount} - ${table.capturedAmount} - ${table.releasedAmount}
           ) = 0
+          AND ${table.capturedAmount} = 0
           AND ${table.releasedAmount} > 0
         )
         OR
         (
           ${table.status} = 'EXPIRED'
           AND (
-            ${table.amount} - ${table.capturedAmount} -
-            ${table.releasedAmount}
+            ${table.amount} - ${table.capturedAmount} - ${table.releasedAmount}
           ) = 0
+          AND ${table.capturedAmount} = 0
           AND ${table.releasedAmount} > 0
+        )
+      `,
+    ),
+
+    check(
+      'financial_holds_terminal_reason_consistency_check',
+      sql`
+        (
+          ${table.status} = 'ACTIVE'
+          AND ${table.terminalReason} IS NULL
+        )
+        OR
+        (
+          ${table.status} = 'SETTLED'
+          AND ${table.terminalReason} = 'SETTLED'
+        )
+        OR
+        (
+          ${table.status} = 'RELEASED'
+          AND ${table.terminalReason} = 'RELEASED'
+        )
+        OR
+        (
+          ${table.status} = 'EXPIRED'
+          AND ${table.terminalReason} = 'EXPIRED'
         )
       `,
     ),

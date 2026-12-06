@@ -65,9 +65,13 @@ export class BalancePolicy {
       );
     }
 
+    // A customer wallet represents a liability of the platform to the
+    // customer: the customer's claim increases with credits and decreases with
+    // debits. Requiring CREDIT here keeps the projection trigger, the journal
+    // semantics and the available-balance policy aligned.
     if (
       account.accountPurpose === 'SPENDABLE_WALLET' &&
-      account.normalBalance !== 'DEBIT'
+      account.normalBalance !== 'CREDIT'
     ) {
       throw new InvalidBalanceAccountConfigurationException(
         account.id,

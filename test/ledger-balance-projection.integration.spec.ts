@@ -37,14 +37,14 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
   it('applies net deltas using each account normal balance and accumulates totals', async () => {
     const first = posting(fixture, {
       entries: [
-        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 800n },
-        { ledgerAccountId: fixture.systemRevenueId, direction: 'CREDIT', amount: 800n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 800n },
+        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 800n },
       ],
     });
     const second = posting(fixture, {
       entries: [
-        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 200n },
-        { ledgerAccountId: fixture.systemRevenueId, direction: 'CREDIT', amount: 200n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 200n },
+        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 200n },
       ],
     });
 
@@ -52,19 +52,19 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
     const secondJournal = await services.journalService.createPostingJournal(second);
 
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 1_000n,
-      totalCredits: 0n,
-      postedBalance: 1_000n,
-      version: 2n,
-      heldAmount: 0n,
-    });
-    expect(await readBalance(pool, fixture.systemRevenueId)).toMatchObject({
       totalDebits: 0n,
       totalCredits: 1_000n,
       postedBalance: 1_000n,
       version: 2n,
+      heldAmount: 0n,
     });
-    expect((await readBalance(pool, fixture.systemRevenueId))!.lastEntryAt).toEqual(secondJournal.postedAt);
+    expect(await readBalance(pool, fixture.systemCashId)).toMatchObject({
+      totalDebits: 1_000n,
+      totalCredits: 0n,
+      postedBalance: 1_000n,
+      version: 2n,
+    });
+    expect((await readBalance(pool, fixture.systemCashId))!.lastEntryAt).toEqual(secondJournal.postedAt);
   });
 
   it('allows a credit-normal ledger account to become negative when debited', async () => {
@@ -88,7 +88,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
 
   it('preserves held amount and computes available balance from posted minus held', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance, held_amount)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance, held_amount)
        VALUES ($1, 1000, 1000, 300)`,
       [fixture.walletId],
     );
@@ -103,25 +103,26 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
 
     const wallet = await readBalance(pool, fixture.walletId);
     expect(wallet).toMatchObject({
-      totalDebits: 1_200n,
-      postedBalance: 1_200n,
+      totalDebits: 200n,
+      totalCredits: 1_000n,
+      postedBalance: 800n,
       heldAmount: 300n,
       version: 1n,
     });
-    // available = 1200 - 300 = 900 (not stored; enforced by the policy)
+    // available = 800 - 300 = 500 (not stored; enforced by the policy)
   });
 
   it('rejects a spend that would make available balance negative and leaves prior state unchanged', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance, held_amount)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance, held_amount)
        VALUES ($1, 1000, 1000, 300)`,
       [fixture.walletId],
     );
 
     const input = posting(fixture, {
       entries: [
-        { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 701n },
-        { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 701n },
+        { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 701n },
+        { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 701n },
       ],
     });
 
@@ -132,7 +133,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
     });
 
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 1_000n,
+      totalDebits: 0n,
+      totalCredits: 1_000n,
       postedBalance: 1_000n,
       heldAmount: 300n,
       version: 0n,
@@ -147,7 +149,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Balance projection integration (real Postgr
         id: fixture.walletId,
         ownerType: 'CUSTOMER' as const,
         accountPurpose: 'SPENDABLE_WALLET' as const,
-        normalBalance: 'DEBIT' as const,
+        normalBalance: 'CREDIT' as const,
       },
     ];
 

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import { DATABASE } from '../../../infrastructure/database/database.provider.js';
 import type {
   Database,
@@ -164,4 +164,62 @@ export class JournalTransactionRepository {
     .from(chartOfAccounts)
     .where(inArray(chartOfAccounts.id, uniqueIds));
 }
+
+  async findAccountCaptureConfigurationsByIds(
+    tx: DatabaseTransaction,
+    ids: string[],
+  ): Promise<
+    Map<
+      string,
+      { normalBalance: 'DEBIT' | 'CREDIT'; allowNegativeBalance: boolean | null }
+    >
+  > {
+    const uniqueIds = [...new Set(ids)];
+
+    if (uniqueIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = await tx
+      .select({
+        id: ledgerAccounts.id,
+        normalBalance: chartOfAccounts.normalBalance,
+        allowNegativeBalance: systemAccountDefinitions.allowNegativeBalance,
+      })
+      .from(ledgerAccounts)
+      .innerJoin(
+        chartOfAccounts,
+        eq(ledgerAccounts.chartAccountId, chartOfAccounts.id),
+      )
+      .leftJoin(
+        systemAccountDefinitions,
+        eq(
+          ledgerAccounts.systemAccountDefinitionId,
+          systemAccountDefinitions.id,
+        ),
+      )
+      .where(inArray(ledgerAccounts.id, uniqueIds));
+
+    return new Map(
+      rows.map((row) => [
+        row.id,
+        {
+          normalBalance: row.normalBalance,
+          allowNegativeBalance: row.allowNegativeBalance ?? null,
+        },
+      ]),
+    );
+  }
+
+  async getDatabaseNow(tx: DatabaseTransaction): Promise<Date> {
+    const result = await tx.execute(
+      sql`SELECT clock_timestamp()::text AS now`,
+    );
+    const rows = result.rows as Array<{ now: string }>;
+    const value = rows[0]?.now;
+    if (!value) {
+      throw new Error('Database clock_timestamp() returned no value.');
+    }
+    return new Date(value);
+  }
 }

@@ -15,6 +15,11 @@ import { JournalTransactionService } from './services/journal-transaction.servic
     JournalTransactionRepository,
     JournalTransactionService,
   ],
-  exports: [BalanceService, JournalTransactionService],
+  exports: [
+    BalanceRepository,
+    JournalTransactionRepository,
+    BalanceService,
+    JournalTransactionService,
+  ],
 })
 export class LedgerModule {}

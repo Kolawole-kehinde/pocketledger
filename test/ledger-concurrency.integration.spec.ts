@@ -50,16 +50,16 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 400n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 400n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 400n },
+            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 400n },
           ],
         }),
       ),
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 400n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 400n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 400n },
+            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 400n },
           ],
         }),
       ),
@@ -67,14 +67,14 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
 
     expect(results.map((journal) => journal.status)).toEqual(['POSTED', 'POSTED']);
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 800n,
-      totalCredits: 0n,
+      totalDebits: 0n,
+      totalCredits: 800n,
       postedBalance: 800n,
       version: 2n,
     });
     expect(await readBalance(pool, fixture.systemCashId)).toMatchObject({
-      totalCredits: 800n,
-      postedBalance: -800n,
+      totalDebits: 800n,
+      postedBalance: 800n,
       version: 2n,
     });
   });
@@ -85,8 +85,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 100n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 100n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 100n },
+            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 100n },
           ],
         }),
       ),
@@ -111,7 +111,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
 
   it('allows only one of two concurrent spends that together exceed available balance', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance)
        VALUES ($1, 1000, 1000)`,
       [fixture.walletId],
     );
@@ -120,16 +120,16 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 700n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 700n },
+            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 700n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 700n },
           ],
         }),
       ),
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 700n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 700n },
+            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 700n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 700n },
           ],
         }),
       ),
@@ -146,15 +146,15 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
 
     const wallet = await readBalance(pool, fixture.walletId);
     expect(wallet).toMatchObject({
-      totalDebits: 1_000n,
-      totalCredits: 700n,
+      totalDebits: 700n,
+      totalCredits: 1_000n,
       postedBalance: 300n,
       version: 1n,
     });
     // The failed posting must not leave a system balance row behind.
     expect(await readBalance(pool, fixture.systemCashId)).toMatchObject({
       version: 1n,
-      totalDebits: 700n,
+      totalCredits: 700n,
     });
   });
 
@@ -163,16 +163,16 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 300n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 300n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 300n },
+            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 300n },
           ],
         }),
       ),
       services.journalService.createPostingJournal(
         posting(fixture, {
           entries: [
-            { ledgerAccountId: fixture.walletId, direction: 'DEBIT', amount: 500n },
-            { ledgerAccountId: fixture.systemCashId, direction: 'CREDIT', amount: 500n },
+            { ledgerAccountId: fixture.systemCashId, direction: 'DEBIT', amount: 500n },
+            { ledgerAccountId: fixture.walletId, direction: 'CREDIT', amount: 500n },
           ],
         }),
       ),
@@ -180,7 +180,8 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
 
     expect(results.every((journal) => journal.status === 'POSTED')).toBe(true);
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 800n,
+      totalDebits: 0n,
+      totalCredits: 800n,
       postedBalance: 800n,
       version: 2n,
     });
@@ -188,7 +189,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
 
   it('avoids deadlock when two postings list the same accounts in opposite order', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance)
        VALUES ($1, 500, 500)`,
       [fixture.walletId],
     );
@@ -220,16 +221,16 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
     }
 
     expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-      totalDebits: 800n,
-      totalCredits: 200n,
-      postedBalance: 600n,
+      totalDebits: 300n,
+      totalCredits: 700n,
+      postedBalance: 400n,
       version: 2n,
     });
   });
 
   it('waits for an external row lock on the projection before updating it', async () => {
     await pool.query(
-      `INSERT INTO ledger_account_balances (ledger_account_id, total_debits, posted_balance)
+      `INSERT INTO ledger_account_balances (ledger_account_id, total_credits, posted_balance)
        VALUES ($1, 100, 100)`,
       [fixture.walletId],
     );
@@ -268,7 +269,7 @@ describe.skipIf(!TEST_DATABASE_URL)('Journal/balance concurrency with real Postg
       const journal = await postingPromise;
       expect(journal.status).toBe('POSTED');
       expect(await readBalance(pool, fixture.walletId)).toMatchObject({
-        postedBalance: 150n,
+        postedBalance: 50n,
         version: 1n,
       });
     } finally {

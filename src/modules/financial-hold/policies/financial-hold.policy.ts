@@ -3,12 +3,12 @@ import type {
   CaptureHoldPolicyInput,
   ExpireHoldPolicyInput,
   FinancialHoldSnapshot,
+  FinancialHoldTerminalReason,
+  HoldActor,
   HoldEligibleAccount,
   PlaceHoldPolicyInput,
   ReleaseHoldPolicyInput,
 } from '../types/financial-hold.types.js';
-
-
 
 // -----------------------------------------------------------------------------
 // Amount calculations
@@ -120,6 +120,7 @@ export function validateProjectionAccountConsistency(
 // -----------------------------------------------------------------------------
 
 export function validatePlaceHoldPolicy(input: PlaceHoldPolicyInput): void {
+  validateHoldActor(input.actor);
   validateHoldEligibleAccount(input.account);
   validateProjectionAccountConsistency(input.account, input.projection);
 
@@ -163,6 +164,7 @@ export function validatePlaceHoldPolicy(input: PlaceHoldPolicyInput): void {
 // -----------------------------------------------------------------------------
 
 export function validateCaptureHoldPolicy(input: CaptureHoldPolicyInput): void {
+  validateHoldActor(input.actor);
   validateHoldEligibleAccount(input.account);
   validateHoldAccountConsistency(input.hold, input.account);
   validateProjectionAccountConsistency(input.account, input.projection);
@@ -192,19 +194,21 @@ export function validateCaptureHoldPolicy(input: CaptureHoldPolicyInput): void {
     );
   }
 
-  if (input.destinationAccount.currency !== input.hold.currency) {
+  if (input.destinationAccount.id === input.hold.ledgerAccountId) {
     throw new HoldPolicyError(
-      'CURRENCY_MISMATCH',
-      'Destination account currency must match the hold currency.',
+      'INVALID_ACCOUNT',
+      'Capture destination must differ from the held ledger account.',
     );
   }
 
-  if (input.destinationAccount.status !== 'ACTIVE') {
-    throw new HoldPolicyError(
-      'INVALID_ACCOUNT',
-      'Destination account must be active.',
-    );
-  }
+  // Captured value leaves the customer's wallet and must land in an
+  // explicitly eligible system destination. Purpose alone is insufficient:
+  // destination must be SYSTEM-owned, ACTIVE, same-currency, CREDIT normal
+  // balance, and allowed by its system definition to take capture postings.
+  validateCaptureDestinationAccount(
+    input.destinationAccount,
+    input.hold.currency,
+  );
 
   const remainingAmount = calculateHoldRemainingAmount(input.hold);
 
@@ -223,11 +227,63 @@ export function validateCaptureHoldPolicy(input: CaptureHoldPolicyInput): void {
   }
 }
 
+function validateCaptureDestinationAccount(
+  destination: HoldEligibleAccount,
+  holdCurrency: string,
+): void {
+  const allowedPurposes = [
+    'SYSTEM_CLEARING',
+    'SYSTEM_REVENUE',
+    'SYSTEM_CASH',
+  ] as const;
+
+  if (
+    destination.ownerType !== 'SYSTEM' ||
+    !allowedPurposes.includes(
+      destination.accountPurpose as (typeof allowedPurposes)[number],
+    )
+  ) {
+    throw new HoldPolicyError(
+      'INVALID_CAPTURE_DESTINATION',
+      'Capture destination must be a system clearing, revenue or cash account.',
+    );
+  }
+
+  if (destination.status !== 'ACTIVE') {
+    throw new HoldPolicyError(
+      'INVALID_ACCOUNT',
+      'Destination account must be active.',
+    );
+  }
+
+  if (destination.currency !== holdCurrency) {
+    throw new HoldPolicyError(
+      'CURRENCY_MISMATCH',
+      'Destination account currency must match the hold currency.',
+    );
+  }
+
+  if (destination.normalBalance !== 'CREDIT') {
+    throw new HoldPolicyError(
+      'INVALID_CAPTURE_DESTINATION',
+      'Capture destination must have a CREDIT normal balance.',
+    );
+  }
+
+  if (destination.allowNegativeBalance !== true) {
+    throw new HoldPolicyError(
+      'INVALID_CAPTURE_DESTINATION',
+      'Capture destination must allow negative balance for capture posting.',
+    );
+  }
+}
+
 // -----------------------------------------------------------------------------
 // RELEASE
 // -----------------------------------------------------------------------------
 
 export function validateReleaseHoldPolicy(input: ReleaseHoldPolicyInput): void {
+  validateHoldActor(input.actor);
   validateHoldAccountConsistency(input.hold, input.account);
   validateProjectionAccountConsistency(input.account, input.projection);
   validateHoldAmountState(input.hold);
@@ -243,6 +299,19 @@ export function validateReleaseHoldPolicy(input: ReleaseHoldPolicyInput): void {
     throw new HoldPolicyError(
       'INVALID_HOLD_STATE',
       'Only active holds can be released.',
+    );
+  }
+
+  // Once a hold is past its expiry instant, only EXPIRE may resolve it. This
+  // prevents a late RELEASE from racing the expiry worker and masking an
+  // expired reservation as a voluntary release.
+  if (
+    input.hold.expiresAt != null &&
+    input.hold.expiresAt.getTime() <= input.now.getTime()
+  ) {
+    throw new HoldPolicyError(
+      'HOLD_EXPIRED',
+      'Expired holds cannot be released; they must be expired.',
     );
   }
 
@@ -268,6 +337,7 @@ export function validateReleaseHoldPolicy(input: ReleaseHoldPolicyInput): void {
 // -----------------------------------------------------------------------------
 
 export function validateExpireHoldPolicy(input: ExpireHoldPolicyInput): void {
+  validateHoldActor(input.actor);
   validateHoldAccountConsistency(input.hold, input.account);
   validateProjectionAccountConsistency(input.account, input.projection);
   validateHoldAmountState(input.hold);
@@ -334,13 +404,19 @@ export function calculateHoldStatusAfterCapture(
     );
   }
 
-  return remainingAfterCapture === 0n ? 'SETTLED' : 'ACTIVE';
+  if (remainingAfterCapture > 0n) {
+    return 'ACTIVE';
+  }
+
+  // Capture completed the hold (no remaining amount left). Per prompt guidance,
+  // a hold completed by capture is SETTLED even if it had a prior partial release.
+  return 'SETTLED';
 }
 
 export function calculateHoldStatusAfterRelease(
   hold: FinancialHoldSnapshot,
   releaseAmount: bigint,
-): 'ACTIVE' | 'RELEASED' {
+): 'ACTIVE' | 'RELEASED' | 'SETTLED' {
   validateHoldAmountState(hold);
 
   if (releaseAmount <= 0n) {
@@ -360,5 +436,49 @@ export function calculateHoldStatusAfterRelease(
     );
   }
 
-  return remainingAfterRelease === 0n ? 'RELEASED' : 'ACTIVE';
+  if (remainingAfterRelease > 0n) {
+    return 'ACTIVE';
+  }
+
+  // A hold that already captured part of its amount can only end as SETTLED
+  // under the DB consistency constraint (RELEASED requires captured_amount = 0),
+  // even when the operation that consumes the remainder is a release.
+  return hold.capturedAmount > 0n ? 'SETTLED' : 'RELEASED';
+}
+
+export function calculateHoldStatusAfterExpire(
+  hold: FinancialHoldSnapshot,
+): 'SETTLED' | 'EXPIRED' {
+  validateHoldAmountState(hold);
+
+  // Design B: expiry consumes the remaining reservation. A hold that captured
+  // any amount settles when its remainder expires; only a hold with no captures
+  // is EXPIRED.
+  return hold.capturedAmount > 0n ? 'SETTLED' : 'EXPIRED';
+}
+
+export function calculateHoldTerminalReason(
+  status: 'ACTIVE' | 'SETTLED' | 'RELEASED' | 'EXPIRED',
+): FinancialHoldTerminalReason | null {
+  return status === 'ACTIVE' ? null : status;
+}
+
+export function validateHoldActor(actor: HoldActor): void {
+  if (actor.type === 'SYSTEM') {
+    if (actor.id !== null) {
+      throw new HoldPolicyError(
+        'INVALID_ACTOR',
+        'SYSTEM actors must not have a user ID.',
+      );
+    }
+
+    return;
+  }
+
+  if (actor.id === null) {
+    throw new HoldPolicyError(
+      'INVALID_ACTOR',
+      `${actor.type} actors must have a user ID.`,
+    );
+  }
 }

@@ -20,7 +20,7 @@ const account = (
   id: '00000000-0000-4000-8000-000000000001',
   ownerType: 'CUSTOMER',
   accountPurpose: 'SPENDABLE_WALLET',
-  normalBalance: 'DEBIT',
+  normalBalance: 'CREDIT',
   ...overrides,
 });
 
@@ -98,7 +98,7 @@ describe('BalancePolicy', () => {
       ),
     ).toThrow(InvalidBalanceAccountConfigurationException);
     expect(() =>
-      policy.validateAccountConfiguration(account({ normalBalance: 'CREDIT' })),
+      policy.validateAccountConfiguration(account({ normalBalance: 'DEBIT' })),
     ).toThrow(InvalidBalanceAccountConfigurationException);
   });
 
@@ -114,7 +114,10 @@ describe('BalancePolicy', () => {
 
   it('calculates net deltas from the normal balance', () => {
     expect(
-      policy.calculateNetDelta(account(), movement({ totalDebits: 300n, totalCredits: 100n })),
+      policy.calculateNetDelta(
+        account({ normalBalance: 'DEBIT' }),
+        movement({ totalDebits: 300n, totalCredits: 100n }),
+      ),
     ).toBe(200n);
     expect(
       policy.calculateNetDelta(
